@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>中国省份地图 - Demo</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ol@9.0.0/ol.css">
+  <style>
+    html, body, #map { 
+      margin: 0; 
+      padding: 0; 
+      width: 100%; 
+      height: 100%; 
+      font-family: 'Microsoft YaHei', Arial, sans-serif;
+    }
+    
+    .info-panel {
+      position: absolute;
+      top: 20px;
+      right: 20px;
+      background: rgba(255, 255, 255, 0.9);
+      padding: 15px;
+      border-radius: 8px;
+      box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+      max-width: 300px;
+      z-index: 1000;
+    }
+    
+    .loading {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      background: rgba(255, 255, 255, 0.9);
+      padding: 20px;
+      border-radius: 8px;
+      box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+      z-index: 1000;
+    }
+    
+    .spinner {
+      border: 3px solid #f3f3f3;
+      border-top: 3px solid #667eea;
+      border-radius: 50%;
+      width: 30px;
+      height: 30px;
+      animation: spin 1s linear infinite;
+      margin: 0 auto 10px;
+    }
+    
+    @keyframes spin {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+  </style>
+</head>
+<body>
+<div id="map"></div>
+
+<div class="info-panel">
+  <h3>Demo页面</h3>
+  <p><strong>投影:</strong> 自定义Albers投影</p>
+  <p><strong>数据源:</strong> province.geojson</p>
+  <p><strong>中央经线:</strong> 105°E</p>
+  <p><strong>标准纬线:</strong> 25°N, 47°N</p>
+</div>
+
+<div class="loading" id="loading">
+  <div class="spinner"></div>
+  <p>正在加载地图数据...</p>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/ol@9.0.0/dist/ol.js"></script>
+<script>
+  // 创建自定义Albers投影
+  const customAlbers = new ol.proj.Projection({
+    code: 'CUSTOM_ALBERS',
+    units: 'm',
+    extent: [-20037508.34, -20037508.34, 20037508.34, 20037508.34]
+  });
+
+  // 定义Albers投影转换函数
+  function transformToAlbers(coordinate) {
+    const lon = coordinate[0];
+    const lat = coordinate[1];
+    
+    // Albers投影参数（基于albers_projection.wkt）
+    const lambda0 = 105 * Math.PI / 180; // 中央经线 105°E
+    const phi1 = 25 * Math.PI / 180;     // 第一标准纬线 25°N
+    const phi2 = 47 * Math.PI / 180;     // 第二标准纬线 47°N
+    const phi0 = 30 * Math.PI / 180;     // 原点纬度 30°N
+    const x0 = 0;                        // 原点东偏移
+    const y0 = 0;                        // 原点北偏移
+    
+    // WGS84椭球参数
+    const a = 6378137;                   // 长半轴
+    const f = 1/298.257223563;           // 扁率
+    const e = Math.sqrt(2*f - f*f);      // 第一偏心率
+    
+    // 计算投影常数
+    const n = (Math.sin(phi1) + Math.sin(phi2)) / 2;
+    const C = Math.cos(phi1) * Math.cos(phi1) + 2 * n * Math.sin(phi1);
+    const rho0 = a * Math.sqrt(C - 2 * n * Math.sin(phi0)) / n;
+    
+    // 转换坐标
+    const lambda = lon * Math.PI / 180;
+    const phi = lat * Math.PI / 180;
+    
+    const rho = a * Math.sqrt(C - 2 * n * Math.sin(phi)) / n;
+    const theta = n * (lambda - lambda0);
+    
+    const x = x0 + rho * Math.sin(theta);
+    const y = y0 + rho0 - rho * Math.cos(theta);
+    
+    return [x, y];
+  }
+
+  // 递归转换坐标数组
+  function transformCoordinates(coordinates) {
+    if (Array.isArray(coordinates[0])) {
+      return coordinates.map(transformCoordinates);
+    } else {
+      return transformToAlbers(coordinates);
+    }
+  }
+
+  // 转换整个GeoJSON的坐标
+  function transformGeoJSON(geojson) {
+    const transformed = JSON.parse(JSON.stringify(geojson));
+    
+    transformed.features.forEach(feature => {
+      if (feature.geometry && feature.geometry.coordinates) {
+        feature.geometry.coordinates = transformCoordinates(feature.geometry.coordinates);
+      }
+    });
+    
+    return transformed;
+  }
+
+  // 创建省份样式
+  function createProvinceStyle(feature) {
+    const name = feature.get('name');
+    
+    // 为不同省份设置不同颜色
+    const colors = [
+      '#FF6B6B', '#4ECDC4', '#45B7D1', '#96CEB4', '#FFEAA7',
+      '#DDA0DD', '#98D8C8', '#F7DC6F', '#BB8FCE', '#85C1E9',
+      '#F8C471', '#82E0AA', '#F1948A', '#85C1E9', '#D7BDE2',
+      '#A9CCE3', '#F9E79F', '#D5A6BD', '#A2D9CE', '#FAD7A0',
+      '#D2B4DE', '#AED6F1', '#F8C471', '#82E0AA', '#F1948A',
+      '#85C1E9', '#D7BDE2', '#A9CCE3', '#F9E79F', '#D5A6BD',
+      '#A2D9CE', '#FAD7A0', '#D2B4DE', '#AED6F1', '#F8C471'
+    ];
+    
+    const colorIndex = Math.abs(name.charCodeAt(0)) % colors.length;
+    
+    return new ol.style.Style({
+      stroke: new ol.style.Stroke({
+        color: '#333',
+        width: 1
+      }),
+      fill: new ol.style.Fill({
+        color: colors[colorIndex] + '80' // 添加透明度
+      })
+    });
+  }
+
+  // 创建地图
+  const map = new ol.Map({
+    target: "map",
+    layers: [],
+    view: new ol.View({
+      projection: customAlbers,
+      center: [0, 0],
+      zoom: 2
+    })
+  });
+
+  // 加载GeoJSON数据
+  fetch('province.geojson')
+    .then(response => {
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+      return response.json();
+    })
+    .then(data => {
+      console.log('GeoJSON数据加载成功:', data);
+      
+      // 转换坐标到Albers投影
+      const transformedData = transformGeoJSON(data);
+      console.log('坐标转换完成');
+      
+      // 创建矢量图层
+      const vectorLayer = new ol.layer.Vector({
+        source: new ol.source.Vector({
+          features: new ol.format.GeoJSON().readFeatures(transformedData, {
+            featureProjection: customAlbers
+          })
+        }),
+        style: createProvinceStyle
+      });
+
+      map.addLayer(vectorLayer);
+      console.log('矢量图层添加成功');
+
+      // 调整视图以适应数据范围
+      const extent = vectorLayer.getSource().getExtent();
+      map.getView().fit(extent, {
+        padding: [50, 50, 50, 50],
+        duration: 1000
+      });
+
+      // 隐藏加载提示
+      document.getElementById('loading').style.display = 'none';
+      console.log('地图渲染完成');
+
+      // 添加交互
+      map.on('click', function(evt) {
+        const feature = map.forEachFeatureAtPixel(evt.pixel, function(feature) {
+          return feature;
+        });
+        
+        if (feature) {
+          const name = feature.get('name');
+          alert(`点击了: ${name}`);
+        }
+      });
+
+    })
+    .catch(error => {
+      console.error('加载GeoJSON数据时出错:', error);
+      document.getElementById('loading').innerHTML = '<p style="color: red;">加载数据失败: ' + error.message + '</p>';
+    });
+</script>
+</body>
+</html>

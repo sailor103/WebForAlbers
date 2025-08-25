@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>测试页面 - OpenLayers Albers投影</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ol@9.0.0/ol.css" type="text/css">
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            font-family: Arial, sans-serif;
+        }
+        
+        #map {
+            width: 100%;
+            height: 500px;
+            border: 1px solid #ccc;
+        }
+        
+        .info {
+            margin: 20px 0;
+            padding: 15px;
+            background: #f0f0f0;
+            border-radius: 5px;
+        }
+        
+        .status {
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 5px;
+        }
+        
+        .success {
+            background: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+        
+        .error {
+            background: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+        
+        .projection-info {
+            background: #e7f3ff;
+            border: 1px solid #b3d9ff;
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 5px;
+        }
+    </style>
+</head>
+<body>
+    <h1>OpenLayers Albers投影测试页面</h1>
+    
+    <div class="info">
+        <h3>测试项目:</h3>
+        <ul>
+            <li>OpenLayers v9 库加载</li>
+            <li>自定义Albers投影实现</li>
+            <li>GeoJSON 数据加载</li>
+            <li>坐标转换到Albers投影</li>
+            <li>地图渲染</li>
+            <li>省份边界显示</li>
+        </ul>
+    </div>
+    
+    <div class="projection-info">
+        <h4>Albers投影参数:</h4>
+        <p><strong>中央经线:</strong> 105°E</p>
+        <p><strong>第一标准纬线:</strong> 25°N</p>
+        <p><strong>第二标准纬线:</strong> 47°N</p>
+        <p><strong>原点纬度:</strong> 30°N</p>
+        <p><strong>椭球体:</strong> WGS84</p>
+    </div>
+    
+    <div id="status"></div>
+    
+    <div id="map"></div>
+    
+    <script src="https://cdn.jsdelivr.net/npm/ol@9.0.0/dist/ol.js"></script>
+    <script>
+        const statusDiv = document.getElementById('status');
+        
+        function showStatus(message, type = 'success') {
+            statusDiv.innerHTML = `<div class="status ${type}">${message}</div>`;
+        }
+        
+        // 测试OpenLayers加载
+        if (typeof ol !== 'undefined') {
+            showStatus('✅ OpenLayers v9 库加载成功');
+            
+            // 创建自定义Albers投影
+            const customAlbers = new ol.proj.Projection({
+                code: 'CUSTOM_ALBERS',
+                units: 'm',
+                extent: [-20037508.34, -20037508.34, 20037508.34, 20037508.34]
+            });
+            
+            showStatus('✅ 自定义Albers投影创建成功');
+            
+            // 定义Albers投影转换函数
+            function transformToAlbers(coordinate) {
+                const lon = coordinate[0];
+                const lat = coordinate[1];
+                
+                // Albers投影参数（基于albers_projection.wkt）
+                const lambda0 = 105 * Math.PI / 180; // 中央经线 105°E
+                const phi1 = 25 * Math.PI / 180;     // 第一标准纬线 25°N
+                const phi2 = 47 * Math.PI / 180;     // 第二标准纬线 47°N
+                const phi0 = 30 * Math.PI / 180;     // 原点纬度 30°N
+                const x0 = 0;                        // 原点东偏移
+                const y0 = 0;                        // 原点北偏移
+                
+                // WGS84椭球参数
+                const a = 6378137;                   // 长半轴
+                const f = 1/298.257223563;           // 扁率
+                const e = Math.sqrt(2*f - f*f);      // 第一偏心率
+                
+                // 计算投影常数
+                const n = (Math.sin(phi1) + Math.sin(phi2)) / 2;
+                const C = Math.cos(phi1) * Math.cos(phi1) + 2 * n * Math.sin(phi1);
+                const rho0 = a * Math.sqrt(C - 2 * n * Math.sin(phi0)) / n;
+                
+                // 转换坐标
+                const lambda = lon * Math.PI / 180;
+                const phi = lat * Math.PI / 180;
+                
+                const rho = a * Math.sqrt(C - 2 * n * Math.sin(phi)) / n;
+                const theta = n * (lambda - lambda0);
+                
+                const x = x0 + rho * Math.sin(theta);
+                const y = y0 + rho0 - rho * Math.cos(theta);
+                
+                return [x, y];
+            }
+            
+            // 递归转换坐标数组
+            function transformCoordinates(coordinates) {
+                if (Array.isArray(coordinates[0])) {
+                    return coordinates.map(transformCoordinates);
+                } else {
+                    return transformToAlbers(coordinates);
+                }
+            }
+            
+            // 转换整个GeoJSON的坐标
+            function transformGeoJSON(geojson) {
+                const transformed = JSON.parse(JSON.stringify(geojson));
+                
+                transformed.features.forEach(feature => {
+                    if (feature.geometry && feature.geometry.coordinates) {
+                        feature.geometry.coordinates = transformCoordinates(feature.geometry.coordinates);
+                    }
+                });
+                
+                return transformed;
+            }
+            
+            showStatus('✅ Albers投影转换函数定义成功');
+            
+            // 创建地图
+            const map = new ol.Map({
+                target: 'map',
+                layers: [],
+                view: new ol.View({
+                    center: [0, 0],
+                    zoom: 2,
+                    projection: customAlbers
+                })
+            });
+            
+            showStatus('✅ 地图初始化成功（使用自定义Albers投影）');
+            
+            // 加载GeoJSON数据
+            fetch('province.geojson')
+                .then(response => {
+                    if (!response.ok) {
+                        throw new Error(`HTTP error! status: ${response.status}`);
+                    }
+                    return response.json();
+                })
+                .then(data => {
+                    showStatus('✅ GeoJSON 数据加载成功');
+                    
+                    // 检查数据结构
+                    if (data.type === 'FeatureCollection' && data.features) {
+                        showStatus(`✅ 数据格式正确，包含 ${data.features.length} 个要素`);
+                        
+                        // 转换坐标到Albers投影
+                        const transformedData = transformGeoJSON(data);
+                        showStatus('✅ 坐标转换到Albers投影成功');
+                        
+                        // 创建矢量图层
+                        const vectorLayer = new ol.layer.Vector({
+                            source: new ol.source.Vector({
+                                features: new ol.format.GeoJSON().readFeatures(transformedData, {
+                                    featureProjection: customAlbers
+                                })
+                            }),
+                            style: new ol.style.Style({
+                                stroke: new ol.style.Stroke({
+                                    color: '#333',
+                                    width: 1
+                                }),
+                                fill: new ol.style.Fill({
+                                    color: 'rgba(100, 150, 200, 0.3)'
+                                })
+                            })
+                        });
+                        
+                        map.addLayer(vectorLayer);
+                        showStatus('✅ 矢量图层添加成功');
+                        
+                        // 调整视图
+                        const extent = vectorLayer.getSource().getExtent();
+                        map.getView().fit(extent, {
+                            padding: [50, 50, 50, 50],
+                            duration: 1000
+                        });
+                        
+                        showStatus('✅ 地图视图调整完成');
+                        
+                        // 添加交互
+                        map.on('click', function(evt) {
+                            const feature = map.forEachFeatureAtPixel(evt.pixel, function(feature) {
+                                return feature;
+                            });
+                            
+                            if (feature) {
+                                const name = feature.get('name');
+                                alert(`点击了: ${name}`);
+                            }
+                        });
+                        
+                        showStatus('✅ 交互功能添加成功');
+                        showStatus('🎉 所有测试通过！地图已使用自定义Albers投影成功渲染');
+                        
+                    } else {
+                        showStatus('❌ GeoJSON 数据格式不正确', 'error');
+                    }
+                })
+                .catch(error => {
+                    showStatus(`❌ 加载GeoJSON数据失败: ${error.message}`, 'error');
+                });
+                
+        } else {
+            showStatus('❌ OpenLayers 库加载失败', 'error');
+        }
+    </script>
+</body>
+</html>

@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>中国省份地图 - Leaflet版本</title>
+  
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  
+  <!-- Proj4js for custom projections -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.8.0/proj4.js"></script>
+  
+  <style>
+    html, body, #map { 
+      margin: 0; 
+      padding: 0; 
+      width: 100%; 
+      height: 100%; 
+      font-family: 'Microsoft YaHei', Arial, sans-serif;
+    }
+    
+    .info-panel {
+      position: absolute;
+      top: 20px;
+      right: 20px;
+      background: rgba(255, 255, 255, 0.95);
+      padding: 15px;
+      border-radius: 8px;
+      box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+      max-width: 300px;
+      z-index: 1000;
+      border: 1px solid #ddd;
+    }
+    
+    .loading {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      background: rgba(255, 255, 255, 0.95);
+      padding: 20px;
+      border-radius: 8px;
+      box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+      z-index: 1000;
+      text-align: center;
+    }
+    
+    .spinner {
+      border: 3px solid #f3f3f3;
+      border-top: 3px solid #28a745;
+      border-radius: 50%;
+      width: 30px;
+      height: 30px;
+      animation: spin 1s linear infinite;
+      margin: 0 auto 10px;
+    }
+    
+    @keyframes spin {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+    
+    .legend {
+      position: absolute;
+      bottom: 20px;
+      left: 20px;
+      background: rgba(255, 255, 255, 0.95);
+      padding: 10px;
+      border-radius: 8px;
+      box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+      z-index: 1000;
+      border: 1px solid #ddd;
+    }
+    
+    .legend-item {
+      display: flex;
+      align-items: center;
+      margin: 5px 0;
+    }
+    
+    .legend-color {
+      width: 20px;
+      height: 20px;
+      margin-right: 10px;
+      border: 1px solid #333;
+    }
+  </style>
+</head>
+<body>
+<div id="map"></div>
+
+<div class="info-panel">
+  <h3>🌍 Leaflet版本</h3>
+  <p><strong>投影:</strong> 自定义Albers投影</p>
+  <p><strong>数据源:</strong> province.geojson</p>
+  <p><strong>中央经线:</strong> 105°E</p>
+  <p><strong>标准纬线:</strong> 25°N, 47°N</p>
+  <p><strong>技术栈:</strong> Leaflet + Proj4js</p>
+</div>
+
+<div class="loading" id="loading">
+  <div class="spinner"></div>
+  <p>正在加载地图数据...</p>
+</div>
+
+<div class="legend" id="legend" style="display: none;">
+  <h4>图例</h4>
+  <div class="legend-item">
+    <div class="legend-color" style="background-color: #FF6B6B;"></div>
+    <span>省份边界</span>
+  </div>
+  <div class="legend-item">
+    <div class="legend-color" style="background-color: #4ECDC4;"></div>
+    <span>点击查看详情</span>
+  </div>
+</div>
+
+<!-- Leaflet JS -->
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<script>
+  // 定义自定义Albers投影
+  proj4.defs("EPSG:100001", 
+    "+proj=aea +lat_1=25 +lat_2=47 +lat_0=30 +lon_0=105 +x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs"
+  );
+
+  // 创建地图实例（使用简单CRS）
+  const map = L.map('map', {
+    crs: L.CRS.Simple,
+    center: [0, 0],
+    zoom: 2,
+    minZoom: 1,
+    maxZoom: 8,
+    zoomControl: true,
+    attributionControl: true
+  });
+
+  // 省份颜色数组
+  const colors = [
+    '#FF6B6B', '#4ECDC4', '#45B7D1', '#96CEB4', '#FFEAA7',
+    '#DDA0DD', '#98D8C8', '#F7DC6F', '#BB8FCE', '#85C1E9',
+    '#F8C471', '#82E0AA', '#F1948A', '#85C1E9', '#D7BDE2',
+    '#A9CCE3', '#F9E79F', '#D5A6BD', '#A2D9CE', '#FAD7A0',
+    '#D2B4DE', '#AED6F1', '#F8C471', '#82E0AA', '#F1948A',
+    '#85C1E9', '#D7BDE2', '#A9CCE3', '#F9E79F', '#D5A6BD',
+    '#A2D9CE', '#FAD7A0', '#D2B4DE', '#AED6F1', '#F8C471'
+  ];
+
+  // 创建省份样式函数
+  function getProvinceStyle(feature) {
+    const name = feature.properties.name;
+    const colorIndex = Math.abs(name.charCodeAt(0)) % colors.length;
+    
+    return {
+      fillColor: colors[colorIndex],
+      weight: 2,
+      opacity: 1,
+      color: '#333',
+      fillOpacity: 0.7
+    };
+  }
+
+  // 创建弹出窗口内容
+  function createPopupContent(feature) {
+    const name = feature.properties.name;
+    const colorIndex = Math.abs(name.charCodeAt(0)) % colors.length;
+    const color = colors[colorIndex];
+    
+    return `
+      <div style="text-align: center;">
+        <h3 style="color: ${color}; margin: 0 0 10px 0;">${name}</h3>
+        <p style="margin: 5px 0;">省份代码: ${feature.properties.adcode || 'N/A'}</p>
+        <p style="margin: 5px 0;">投影: 自定义Albers</p>
+        <p style="margin: 5px 0;">中央经线: 105°E</p>
+      </div>
+    `;
+  }
+
+  // 处理鼠标悬停事件
+  function highlightFeature(e) {
+    const layer = e.target;
+    layer.setStyle({
+      weight: 3,
+      color: '#666',
+      fillOpacity: 0.9
+    });
+    
+    if (!L.Browser.ie && !L.Browser.opera && !L.Browser.edge) {
+      layer.bringToFront();
+    }
+  }
+
+  // 重置样式
+  function resetHighlight(e) {
+    geojsonLayer.resetStyle(e.target);
+  }
+
+  // 点击事件
+  function zoomToFeature(e) {
+    map.fitBounds(e.target.getBounds());
+  }
+
+  // 为每个要素添加事件监听器
+  function onEachFeature(feature, layer) {
+    layer.on({
+      mouseover: highlightFeature,
+      mouseout: resetHighlight,
+      click: zoomToFeature
+    });
+    
+    // 添加弹出窗口
+    layer.bindPopup(createPopupContent(feature));
+  }
+
+  // 转换坐标到Albers投影的函数
+  function transformToAlbers(coordinate) {
+    const lon = coordinate[0];
+    const lat = coordinate[1];
+    
+    // 使用proj4转换坐标
+    const projected = proj4('EPSG:4326', 'EPSG:100001', [lon, lat]);
+    
+    // 将投影坐标转换为适合L.CRS.Simple的坐标范围
+    // 通常需要缩放和偏移
+    const scale = 0.0001; // 缩放因子
+    const x = projected[0] * scale;
+    const y = projected[1] * scale;
+    
+    return [x, y];
+  }
+
+  // 递归转换坐标数组
+  function transformCoordinates(coordinates) {
+    if (Array.isArray(coordinates[0])) {
+      return coordinates.map(transformCoordinates);
+    } else {
+      return transformToAlbers(coordinates);
+    }
+  }
+
+  // 转换整个GeoJSON的坐标
+  function transformGeoJSON(geojson) {
+    const transformed = JSON.parse(JSON.stringify(geojson));
+    
+    transformed.features.forEach(feature => {
+      if (feature.geometry && feature.geometry.coordinates) {
+        feature.geometry.coordinates = transformCoordinates(feature.geometry.coordinates);
+      }
+    });
+    
+    return transformed;
+  }
+
+  // 加载GeoJSON数据
+  fetch('province.geojson')
+    .then(response => {
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+      return response.json();
+    })
+    .then(data => {
+      console.log('GeoJSON数据加载成功:', data);
+      
+      // 转换坐标到Albers投影
+      const transformedData = transformGeoJSON(data);
+      console.log('坐标转换完成');
+      
+      // 创建GeoJSON图层
+      geojsonLayer = L.geoJSON(transformedData, {
+        style: getProvinceStyle,
+        onEachFeature: onEachFeature
+      }).addTo(map);
+      
+      console.log('GeoJSON图层添加成功');
+      
+      // 调整视图以适应数据范围
+      const bounds = geojsonLayer.getBounds();
+      map.fitBounds(bounds, {
+        padding: [50, 50],
+        maxZoom: 6
+      });
+      
+      // 隐藏加载提示
+      document.getElementById('loading').style.display = 'none';
+      
+      // 显示图例
+      document.getElementById('legend').style.display = 'block';
+      
+      console.log('地图渲染完成');
+      
+      // 添加统计信息
+      const featureCount = geojsonLayer.getLayers().length;
+      console.log(`共加载了 ${featureCount} 个省份`);
+      
+    })
+    .catch(error => {
+      console.error('加载GeoJSON数据时出错:', error);
+      document.getElementById('loading').innerHTML = 
+        '<p style="color: red;">❌ 加载数据失败: ' + error.message + '</p>';
+    });
+
+  // 添加比例尺
+  L.control.scale({
+    imperial: false,
+    metric: true,
+    position: 'bottomleft'
+  }).addTo(map);
+
+  // 添加键盘快捷键
+  map.on('keypress', function(e) {
+    switch(e.originalEvent.key) {
+      case 'h':
+        // 回到中心
+        map.setView([0, 0], 2);
+        break;
+      case 'f':
+        // 适应所有省份
+        if (geojsonLayer) {
+          map.fitBounds(geojsonLayer.getBounds());
+        }
+        break;
+      case 'r':
+        // 重置视图
+        map.setView([0, 0], 2);
+        break;
+    }
+  });
+
+  // 添加键盘快捷键说明
+  const keyboardHelp = L.control({
+    position: 'bottomleft'
+  });
+
+  keyboardHelp.onAdd = function(map) {
+    const div = L.DomUtil.create('div', 'info legend');
+    div.innerHTML = `
+      <h4>快捷键</h4>
+      <p><strong>H:</strong> 回到中心</p>
+      <p><strong>F:</strong> 适应范围</p>
+      <p><strong>R:</strong> 重置视图</p>
+    `;
+    return div;
+  };
+
+  keyboardHelp.addTo(map);
+
+  // 添加右键菜单
+  map.on('contextmenu', function(e) {
+    const popup = L.popup()
+      .setLatLng(e.latlng)
+      .setContent(`
+        <div style="text-align: center;">
+          <h4>右键菜单</h4>
+          <p>X坐标: ${e.latlng.lng.toFixed(2)}</p>
+          <p>Y坐标: ${e.latlng.lat.toFixed(2)}</p>
+          <p>缩放级别: ${map.getZoom()}</p>
+        </div>
+      `)
+      .openOn(map);
+  });
+
+  console.log('Leaflet地图初始化完成');
+</script>
+</body>
+</html>
