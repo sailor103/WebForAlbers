@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="UTF-8">
+  <title>Custom Albers Projection Example</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ol/ol.css">
+  <!-- OpenLayers -->
+  <script src="https://cdn.jsdelivr.net/npm/ol/dist/ol.js"></script>
+  <!-- Proj4 -->
+  <script src="https://cdn.jsdelivr.net/npm/proj4@2.8.0/dist/proj4.js"></script>
+  <script type="module" src="https://cdn.jsdelivr.net/npm/ol/proj/proj4.js"></script>
+  <style>
+    html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; }
+  </style>
+</head>
+<body>
+<div id="map"></div>
+<script>
+  // 注册自定义 Albers 投影
+  proj4.defs("EPSG:100001",
+    "+proj=aea +lat_1=25 +lat_2=47 +lat_0=30 +lon_0=105 +x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs"
+  );
+  ol.proj.proj4.register(proj4);
+
+  const albersProjection = ol.proj.get("EPSG:100001");
+
+  // 给投影加一个范围，方便 OL 定位
+  albersProjection.setExtent([-3000000, -2000000, 3000000, 3000000]);
+
+  // 创建一个矩形 Polygon（经纬度下的中国范围），再投影到 Albers
+  const feature = new ol.Feature({
+    geometry: ol.geom.Polygon.fromExtent([73, 18, 135, 53]) // roughly China bbox in EPSG:4326
+  });
+  feature.getGeometry().transform("EPSG:4326", "EPSG:100001");
+
+  const vectorLayer = new ol.layer.Vector({
+    source: new ol.source.Vector({
+      url: "province.geojson", // 你的GeoJSON路径
+      format: new ol.format.GeoJSON({
+        dataProjection: "EPSG:4326",       // 源数据是WGS84
+        featureProjection: "EPSG:100001"   // 转换到自定义投影
+      })
+    }),
+    style: new ol.style.Style({
+      stroke: new ol.style.Stroke({ color: "red", width: 2 }),
+      fill: new ol.style.Fill({ color: "rgba(255,0,0,0.1)" })
+    })
+  });
+
+  const map = new ol.Map({
+    target: "map",
+    layers: [vectorLayer],
+    view: new ol.View({
+      projection: albersProjection,
+      center: ol.proj.fromLonLat([105, 35], albersProjection),
+      zoom: 3
+    })
+  });
+</script>
+</body>
+</html>
